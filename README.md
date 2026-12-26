@@ -1,5 +1,7 @@
 # Monte Carlo Risk & Drawdown Simulator
 
+**Live Beta:** [https://cryptobro12.github.io/montecarlo-risk-sim/](https://cryptobro12.github.io/montecarlo-risk-sim/)
+
 Institutional-style, client-side Monte Carlo lab for crypto, forex, and prop-firm traders. Configure a strategy, run thousands of randomized equity paths in the browser, and inspect expectancy, drawdowns, ruin risk, and challenge pass rates.
 
 **For educational and simulation purposes only. Not financial advice.**
@@ -67,23 +69,34 @@ npm run preview
 
 ## GitHub Pages deployment
 
-This app is a static Vite build and is configured with `base: './'` so it can be hosted from a project page such as `https://<user>.github.io/<repo>/`.
+This app is a static Vite build and is configured with `base: './'` so hashed JS, CSS, and font assets resolve correctly under the project-page subpath `https://cryptobro12.github.io/montecarlo-risk-sim/`.
 
-After you have reviewed the repository and are ready to publish:
+Pushes to `main` run `.github/workflows/deploy-pages.yml`. The workflow installs dependencies, runs the unit tests, builds the production site, and publishes `dist/` with GitHub Pages Actions. You can also start the same workflow from the Actions tab with **Run workflow**.
 
-1. Push `main` to GitHub.
-2. In the repository settings, open **Pages**.
-3. Set the source to **GitHub Actions**, or publish the `dist/` folder from a `gh-pages` branch.
-4. Build with `npm run build` and upload the contents of `dist/`.
+The live beta is served at [https://cryptobro12.github.io/montecarlo-risk-sim/](https://cryptobro12.github.io/montecarlo-risk-sim/).
 
-A minimal manual publish flow:
+## Progress Log
 
-```bash
-npm run build
-# then publish the dist/ directory with your preferred GitHub Pages method
-```
+### v0.1.1-beta (2026-12-26)
 
-Do not enable Pages until you have reviewed the UI and methodology.
+- Automated GitHub Pages deployment for the live interactive beta.
+- Public progress log in this README.
+
+### v0.1.0-beta (2026-12-25)
+
+Initial open-source release:
+
+- Seeded Monte Carlo engine with 16 unit tests
+- Institutional dark-mode dashboard
+- Equity curve fan chart
+- Drawdown and losing-streak histograms
+- Prop Firm Challenge mode
+- Risk-of-ruin sensitivity table
+- 1200×675 PNG share card
+
+## Next Up
+
+- Dynamic drawdown-based de-risking / hedging rules (inspired by trader feedback on X).
 
 ## Disclaimer
 
