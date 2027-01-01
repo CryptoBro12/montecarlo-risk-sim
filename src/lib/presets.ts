@@ -1,6 +1,23 @@
-import type { PresetId, SimulationParams } from '../types'
+import type { DeriskTier, PresetId, SimulationParams } from '../types'
 
 export const DEFAULT_SEED = 42
+
+export const MAX_DERISK_TIERS = 3
+
+export const DEFAULT_DERISK_TIERS: DeriskTier[] = [
+  { enabled: true, drawdownPct: 5, riskMultiplier: 0.5 },
+  { enabled: true, drawdownPct: 10, riskMultiplier: 0.25 },
+  { enabled: false, drawdownPct: 20, riskMultiplier: 0.1 },
+]
+
+export function cloneDeriskTiers(tiers: DeriskTier[] = DEFAULT_DERISK_TIERS): DeriskTier[] {
+  return tiers.map((tier) => ({ ...tier }))
+}
+
+const DERISK_DEFAULTS = {
+  deriskEnabled: false,
+  deriskTiers: cloneDeriskTiers(),
+}
 
 export const DEFAULT_PARAMS: SimulationParams = {
   startingBalance: 10_000,
@@ -21,6 +38,8 @@ export const DEFAULT_PARAMS: SimulationParams = {
   tradesPerDay: 5,
   seed: DEFAULT_SEED,
   ruinDrawdownPct: 50,
+  ...DERISK_DEFAULTS,
+  deriskTiers: cloneDeriskTiers(),
 }
 
 export const PRESETS: Record<
@@ -48,6 +67,8 @@ export const PRESETS: Record<
       maxDailyDrawdownPct: 5,
       tradesPerDay: 4,
       ruinDrawdownPct: 50,
+      deriskEnabled: false,
+      deriskTiers: cloneDeriskTiers(),
     },
   },
   'aggressive-scalper': {
@@ -71,6 +92,8 @@ export const PRESETS: Record<
       maxDailyDrawdownPct: 5,
       tradesPerDay: 12,
       ruinDrawdownPct: 50,
+      deriskEnabled: false,
+      deriskTiers: cloneDeriskTiers(),
     },
   },
   'prop-firm-challenge': {
@@ -94,6 +117,8 @@ export const PRESETS: Record<
       maxDailyDrawdownPct: 5,
       tradesPerDay: 5,
       ruinDrawdownPct: 10,
+      deriskEnabled: false,
+      deriskTiers: cloneDeriskTiers(),
     },
   },
 }

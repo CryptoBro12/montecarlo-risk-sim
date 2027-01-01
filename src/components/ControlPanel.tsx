@@ -1,6 +1,15 @@
-import { PRESETS, RUN_COUNT_MAX, RUN_COUNT_MIN, TRADE_COUNT_MAX, TRADE_COUNT_MIN } from '../lib/presets'
-import type { FeeUnit, PresetId, RiskMode, SimulationParams } from '../types'
+import {
+  DEFAULT_DERISK_TIERS,
+  PRESETS,
+  RUN_COUNT_MAX,
+  RUN_COUNT_MIN,
+  TRADE_COUNT_MAX,
+  TRADE_COUNT_MIN,
+  cloneDeriskTiers,
+} from '../lib/presets'
+import type { DeriskTier, FeeUnit, PresetId, RiskMode, SimulationParams } from '../types'
 import { Field, inputClass } from './Field'
+import { Tooltip } from './Tooltip'
 
 interface ControlPanelProps {
   params: SimulationParams
@@ -61,7 +70,13 @@ function Segmented<T extends string>({
   )
 }
 
+function updateTier(tiers: DeriskTier[], index: number, patch: Partial<DeriskTier>): DeriskTier[] {
+  return tiers.map((tier, tierIndex) => (tierIndex === index ? { ...tier, ...patch } : tier))
+}
+
 export function ControlPanel({ params, onChange, onPreset }: ControlPanelProps) {
+  const tiers = params.deriskTiers.length > 0 ? params.deriskTiers : cloneDeriskTiers()
+
   return (
     <aside className="min-w-0 rounded-2xl border border-line bg-navy-900/90 p-4 shadow-[0_20px_60px_rgba(0,0,0,0.28)] sm:p-5">
       <div className="mb-4">
@@ -339,6 +354,94 @@ export function ControlPanel({ params, onChange, onPreset }: ControlPanelProps) 
               </Field>
             </div>
           )}
+        </div>
+
+        <div className="rounded-xl border border-line bg-navy-850 p-3">
+          <label className="flex items-center justify-between gap-3 text-sm font-medium text-ice">
+            <span className="flex items-center">
+              Drawdown De-Risking
+              <Tooltip label="Drawdown De-Risking help">
+                Cut size after a peak-to-trough decline. Before every trade the engine measures drawdown from the
+                running equity peak and applies the deepest matching tier. Full size returns when drawdown recovers
+                below the first enabled tier, including when equity prints a new high.
+              </Tooltip>
+            </span>
+            <input
+              type="checkbox"
+              checked={params.deriskEnabled}
+              onChange={(event) => {
+                const deriskEnabled = event.target.checked
+                const nextTiers =
+                  deriskEnabled && tiers.every((tier) => !tier.enabled)
+                    ? cloneDeriskTiers(DEFAULT_DERISK_TIERS)
+                    : tiers
+                onChange({ deriskEnabled, deriskTiers: nextTiers })
+              }}
+            />
+          </label>
+          <p className="mt-1 text-xs text-mist">
+            Optional size cuts after a drawdown. Off by default so existing results stay unchanged.
+          </p>
+          {params.deriskEnabled ? (
+            <div className="mt-3 grid gap-3">
+              {tiers.map((tier, index) => (
+                <div key={index} className="rounded-lg border border-line/80 bg-navy-950/70 p-2.5">
+                  <label className="mb-2 flex items-center justify-between gap-3 text-xs font-semibold uppercase tracking-[0.12em] text-mist">
+                    Tier {index + 1}
+                    <input
+                      type="checkbox"
+                      checked={tier.enabled}
+                      onChange={(event) =>
+                        onChange({ deriskTiers: updateTier(tiers, index, { enabled: event.target.checked }) })
+                      }
+                    />
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Field
+                      label="Drawdown ≥ (%)"
+                      tooltip="Activate this tier when equity is at least this far below the running peak."
+                    >
+                      <NumberInput
+                        value={tier.drawdownPct}
+                        min={0.1}
+                        max={100}
+                        step={0.5}
+                        onChange={(drawdownPct) =>
+                          onChange({
+                            deriskTiers: updateTier(tiers, index, {
+                              drawdownPct: Number.isFinite(drawdownPct) ? drawdownPct : tier.drawdownPct,
+                            }),
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field
+                      label="Risk multiplier"
+                      tooltip="0.5 risks half the usual amount per trade. Use a smaller multiplier on deeper tiers."
+                    >
+                      <NumberInput
+                        value={tier.riskMultiplier}
+                        min={0.01}
+                        max={1}
+                        step={0.05}
+                        onChange={(riskMultiplier) =>
+                          onChange({
+                            deriskTiers: updateTier(tiers, index, {
+                              riskMultiplier: Number.isFinite(riskMultiplier) ? riskMultiplier : tier.riskMultiplier,
+                            }),
+                          })
+                        }
+                      />
+                    </Field>
+                  </div>
+                </div>
+              ))}
+              <p className="text-xs text-mist">
+                Works with percent-of-equity and fixed-USD risk, including Prop Firm Challenge Mode. Fees scale with
+                the reduced position size.
+              </p>
+            </div>
+          ) : null}
         </div>
       </div>
     </aside>

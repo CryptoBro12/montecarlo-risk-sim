@@ -1,5 +1,8 @@
-import { SAMPLE_PATH_COUNT, SENSITIVITY_RISK_LEVELS } from '../lib/presets'
+import { MAX_DERISK_TIERS, SAMPLE_PATH_COUNT, SENSITIVITY_RISK_LEVELS, cloneDeriskTiers } from '../lib/presets'
 import type {
+  ComparisonSnapshot,
+  DeriskComparison,
+  DeriskTier,
   HistogramBin,
   RiskZone,
   SensitivityRow,
@@ -11,6 +14,37 @@ import { clamp, percentileSorted, sortNumeric } from './stats'
 
 const EQUITY_FLOOR = 0
 const MIN_RISK_USD = 1e-9
+
+function finiteOr(value: number, fallback: number): number {
+  return Number.isFinite(value) ? value : fallback
+}
+
+/**
+ * Clamp, sort, and reconcile up to three de-risking tiers.
+ * Enabled tiers are ordered by rising drawdown. A deeper tier never
+ * uses a larger multiplier than a shallower enabled tier.
+ */
+export function sanitizeDeriskTiers(input: DeriskTier[] | undefined): DeriskTier[] {
+  const source = Array.isArray(input) ? input.slice(0, MAX_DERISK_TIERS) : cloneDeriskTiers()
+  const cleaned = source.map((tier) => ({
+    enabled: Boolean(tier?.enabled),
+    drawdownPct: clamp(finiteOr(Number(tier?.drawdownPct), 0.1), 0.1, 100),
+    riskMultiplier: clamp(finiteOr(Number(tier?.riskMultiplier), 1), 0.01, 1),
+  }))
+
+  cleaned.sort((a, b) => a.drawdownPct - b.drawdownPct || a.riskMultiplier - b.riskMultiplier)
+
+  let previousMultiplier = 1
+  for (const tier of cleaned) {
+    if (!tier.enabled) continue
+    if (tier.riskMultiplier > previousMultiplier) {
+      tier.riskMultiplier = previousMultiplier
+    }
+    previousMultiplier = tier.riskMultiplier
+  }
+
+  return cleaned
+}
 
 export function sanitizeParams(input: SimulationParams): SimulationParams {
   const startingBalance = Math.max(1, input.startingBalance)
@@ -32,6 +66,8 @@ export function sanitizeParams(input: SimulationParams): SimulationParams {
     tradesPerDay: Math.max(1, Math.round(input.tradesPerDay)),
     seed: input.seed >>> 0,
     ruinDrawdownPct: clamp(input.ruinDrawdownPct, 0.01, 100),
+    deriskEnabled: Boolean(input.deriskEnabled),
+    deriskTiers: sanitizeDeriskTiers(input.deriskTiers),
   }
 }
 
@@ -39,6 +75,8 @@ export function sanitizeParams(input: SimulationParams): SimulationParams {
  * Theoretical expectancy in R, independent of path compounding.
  * Fees quoted in percent of equity are converted to R using the
  * initial risk size so the figure stays comparable across modes.
+ * Drawdown de-risking does not change this closed-form figure: it
+ * scales later position size, not the underlying R distribution.
  */
 export function theoreticalExpectancyR(params: SimulationParams): number {
   const p = sanitizeParams(params)
@@ -61,16 +99,34 @@ export function breachThresholdPct(params: SimulationParams): number {
   return params.propFirmEnabled ? params.maxTotalDrawdownPct : params.ruinDrawdownPct
 }
 
+/**
+ * Risk multiplier from the current peak-to-trough drawdown.
+ * Full size (1) returns as soon as drawdown recovers below the first
+ * enabled tier, including when equity prints a new high.
+ */
+export function deriskRiskMultiplier(params: SimulationParams, equity: number, peak: number): number {
+  if (!params.deriskEnabled || peak <= 0) return 1
+  const drawdownPct = ((peak - equity) / peak) * 100
+  let multiplier = 1
+  for (const tier of params.deriskTiers) {
+    if (!tier.enabled) continue
+    if (drawdownPct + 1e-12 >= tier.drawdownPct) {
+      multiplier = Math.min(multiplier, tier.riskMultiplier)
+    }
+  }
+  return multiplier
+}
+
 function feeInR(params: SimulationParams, equity: number, riskUsd: number): number {
   if (!params.feesEnabled || params.feeValue <= 0 || riskUsd <= MIN_RISK_USD) return 0
   if (params.feeUnit === 'r') return params.feeValue
   return (equity * (params.feeValue / 100)) / riskUsd
 }
 
-function riskAmountUsd(params: SimulationParams, equity: number): number {
+function riskAmountUsd(params: SimulationParams, equity: number, peak: number): number {
   if (equity <= EQUITY_FLOOR) return 0
-  if (params.riskMode === 'fixed') return Math.min(params.riskFixedUsd, equity)
-  return equity * (params.riskPercent / 100)
+  const base = params.riskMode === 'fixed' ? Math.min(params.riskFixedUsd, equity) : equity * (params.riskPercent / 100)
+  return base * deriskRiskMultiplier(params, equity, peak)
 }
 
 interface PathOutcome {
@@ -117,7 +173,7 @@ function simulatePath(params: SimulationParams, rng: () => number): PathOutcome 
       continue
     }
 
-    const riskUsd = riskAmountUsd(params, equity)
+    const riskUsd = riskAmountUsd(params, equity, peak)
     if (riskUsd <= MIN_RISK_USD) {
       ruined = true
       equity = EQUITY_FLOOR
@@ -321,6 +377,32 @@ function runCore(
   }
 }
 
+function snapshotFromCore(
+  params: SimulationParams,
+  core: ReturnType<typeof runCore>,
+): ComparisonSnapshot {
+  const sortedFinals = sortNumeric(core.finals)
+  const sortedDd = sortNumeric(core.maxDrawdowns)
+  const runs = params.runCount
+  return {
+    medianMaxDrawdown: percentileSorted(sortedDd, 0.5),
+    p95MaxDrawdown: percentileSorted(sortedDd, 0.95),
+    ruinProbability: core.ruinCount / runs,
+    medianFinalEquity: percentileSorted(sortedFinals, 0.5),
+    passProbability: params.propFirmEnabled ? core.passCount / runs : null,
+  }
+}
+
+function comparisonFor(params: SimulationParams, withCore: ReturnType<typeof runCore>): DeriskComparison | null {
+  if (!params.deriskEnabled) return null
+  const baselineParams: SimulationParams = { ...params, deriskEnabled: false }
+  const withoutCore = runCore(baselineParams, false)
+  return {
+    withDerisk: snapshotFromCore(params, withCore),
+    withoutDerisk: snapshotFromCore(baselineParams, withoutCore),
+  }
+}
+
 function sensitivityFor(params: SimulationParams): SensitivityRow[] {
   const sensitivityRuns = Math.min(params.runCount, 1_000)
   return SENSITIVITY_RISK_LEVELS.map((riskPercent, index) => {
@@ -384,6 +466,7 @@ export function runSimulation(rawParams: SimulationParams): SimulationResult {
     sensitivity: sensitivityFor(params),
     breachThresholdPct: breachThresholdPct(params),
     elapsedMs: (typeof performance !== 'undefined' ? performance.now() : Date.now()) - started,
+    comparison: comparisonFor(params, core),
   }
 
   return result
