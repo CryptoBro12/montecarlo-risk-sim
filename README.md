@@ -13,6 +13,7 @@ Institutional-style, client-side Monte Carlo lab for crypto, forex, and prop-fir
 - Win rate, reward-to-risk, trade horizon, and Monte Carlo run count
 - Optional fees/slippage in R or percent of equity
 - Optional prop-firm challenge mode: profit target, max total drawdown, max daily drawdown, and trades per day
+- Optional drawdown de-risking: up to three tiers that cut risk per trade after a peak-to-trough decline, with a same-seed comparison against full-size trading
 - Live recalculation and a **Re-roll Seed** control for fresh random paths
 - KPI cards with beginner-friendly tooltips
 - Equity-curve fan chart (P10–P90, P25–P75, median, sample paths, challenge reference lines)
@@ -30,7 +31,8 @@ Each Monte Carlo run is an independent sequence of trades:
 2. A winner returns `+R:R` and a loser returns `-1R`.
 3. Optional fees are subtracted from that R multiple (percent fees are converted to R using current equity and current risk).
 4. Position size is either a fixed USD amount or a percent of **current** equity, so percent-risk paths compound.
-5. Equity cannot fall below zero. A path is ruined if it can no longer fund another trade.
+5. Optional drawdown de-risking can scale that size. Before each trade the engine measures peak-to-trough drawdown from the running equity high and applies the deepest matching tier, for example `DD ≥ 5% → 0.50×` and `DD ≥ 10% → 0.25×`. Full size returns as soon as drawdown recovers below the first enabled tier, including when equity prints a new high. Fees quoted in R or percent of equity are computed from the scaled risk, so a smaller position pays a smaller R-fee in dollars and the same percent-of-equity cost.
+6. Equity cannot fall below zero. A path is ruined if it can no longer fund another trade.
 
 Reported statistics:
 
@@ -41,6 +43,9 @@ Reported statistics:
 - **Drawdown breach:** share of paths whose peak-to-trough decline reaches the ruin threshold (or the challenge max total drawdown when prop mode is on).
 - **Challenge pass rate:** share of paths that reach the profit target **before** a static total-drawdown breach or a daily-drawdown breach. Daily drawdown is measured from equity at the start of each simulated day.
 - **Sensitivity table:** the same win rate and R:R, re-simulated at six percent-risk levels.
+- **De-risking comparison:** when de-risking is on, the same seed is simulated again with full size on every trade. The dashboard compares median max drawdown, P95 max drawdown, risk of ruin, median final equity, and challenge pass rate when prop mode is on.
+
+The closed-form expectancy figures stay based on the unscaled R distribution. De-risking changes later position size, not the win/loss sequence. The RNG stream remains seed-deterministic: enabling the rule does not consume extra random draws.
 
 The model assumes independent trades, a constant win rate, and a constant reward-to-risk ratio. Real markets have serial correlation, regime shifts, variable R, and execution gaps. Treat the output as a sizing and psychology stress test.
 
@@ -77,6 +82,13 @@ The live beta is served at [https://cryptobro12.github.io/montecarlo-risk-sim/](
 
 ## Progress Log
 
+### v0.2.0-beta (2027-01-01)
+
+- Optional drawdown de-risking with up to three size-cut tiers.
+- Same-seed comparison of results with de-risking on versus off.
+- Share-card support for the active de-risking tiers.
+- Unit tests covering seed stability, drawdown reduction, tier validation, fixed-USD scaling, and prop-firm mode.
+
 ### v0.1.1-beta (2026-12-26)
 
 - Automated GitHub Pages deployment for the live interactive beta.
@@ -96,7 +108,8 @@ Initial open-source release:
 
 ## Next Up
 
-- Dynamic drawdown-based de-risking / hedging rules (inspired by trader feedback on X).
+- Variable R / R-multiple distributions, so winners and losers are no longer fixed at `+R:R` and `-1R`.
+- Serial-correlation and streak regimes, so clustered wins or losses can be stress-tested instead of assuming independent trades.
 
 ## Disclaimer
 

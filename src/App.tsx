@@ -5,7 +5,7 @@ import { Header } from './components/Header'
 import { ResultsPanel } from './components/ResultsPanel'
 import { randomSeed } from './engine/rng'
 import { useSimulation } from './hooks/useSimulation'
-import { DEFAULT_PARAMS, PRESETS } from './lib/presets'
+import { DEFAULT_PARAMS, PRESETS, cloneDeriskTiers } from './lib/presets'
 import type { PresetId, SimulationParams } from './types'
 
 export default function App() {
@@ -40,7 +40,11 @@ export default function App() {
   }
 
   const applyPreset = (id: PresetId) => {
-    setParams((current) => ({ ...PRESETS[id].params, seed: current.seed }))
+    setParams((current) => ({
+      ...PRESETS[id].params,
+      seed: current.seed,
+      deriskTiers: cloneDeriskTiers(PRESETS[id].params.deriskTiers),
+    }))
   }
 
   return (

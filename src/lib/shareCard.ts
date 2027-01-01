@@ -79,6 +79,12 @@ export async function renderShareCard(result: SimulationResult): Promise<Blob> {
   const p = result.params
   const riskLabel = p.riskMode === 'percent' ? `${p.riskPercent.toFixed(2)}% equity` : `${formatUsd(p.riskFixedUsd)} fixed`
 
+  const activeTiers = p.deriskEnabled ? p.deriskTiers.filter((tier) => tier.enabled) : []
+  const deriskLabel =
+    activeTiers.length > 0
+      ? activeTiers.map((tier) => `${tier.drawdownPct}%→${tier.riskMultiplier.toFixed(2)}×`).join(' · ')
+      : 'Off'
+
   const params = [
     ['Balance', formatUsd(p.startingBalance)],
     ['Risk / trade', riskLabel],
@@ -101,6 +107,15 @@ export async function renderShareCard(result: SimulationResult): Promise<Blob> {
     ctx.fillText(row[1], left, top + 28, 220)
   })
 
+  if (p.deriskEnabled) {
+    ctx.fillStyle = '#93a4c3'
+    ctx.font = '500 13px "IBM Plex Sans", sans-serif'
+    ctx.fillText('DE-RISKING', 48, 248)
+    ctx.fillStyle = '#e8eef9'
+    ctx.font = '500 16px "IBM Plex Mono", monospace'
+    ctx.fillText(deriskLabel, 148, 248, 560)
+  }
+
   const survivalLabel = result.passProbability !== null ? 'Pass rate' : 'Survival'
   const survivalValue =
     result.passProbability !== null ? formatProb(result.passProbability) : formatProb(1 - result.ruinProbability)
@@ -112,19 +127,20 @@ export async function renderShareCard(result: SimulationResult): Promise<Blob> {
     [survivalLabel, survivalValue],
   ]
 
+  const metricsTop = p.deriskEnabled ? 276 : 268
   metrics.forEach((metric, index) => {
     const left = 48 + index * 175
-    roundRect(ctx, left, 268, 163, 86, 12)
+    roundRect(ctx, left, metricsTop, 163, 86, 12)
     ctx.fillStyle = '#10192b'
     ctx.fill()
     ctx.strokeStyle = '#243656'
     ctx.stroke()
     ctx.fillStyle = '#93a4c3'
     ctx.font = '500 12px "IBM Plex Sans", sans-serif'
-    ctx.fillText(metric[0].toUpperCase(), left + 14, 294)
+    ctx.fillText(metric[0].toUpperCase(), left + 14, metricsTop + 26)
     ctx.fillStyle = '#e8eef9'
     ctx.font = '500 24px "IBM Plex Mono", monospace'
-    ctx.fillText(metric[1], left + 14, 328)
+    ctx.fillText(metric[1], left + 14, metricsTop + 60)
   })
 
   roundRect(ctx, 760, 132, 392, 430, 16)

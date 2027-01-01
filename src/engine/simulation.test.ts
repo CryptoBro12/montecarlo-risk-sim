@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_PARAMS } from '../lib/presets'
+import { DEFAULT_DERISK_TIERS, DEFAULT_PARAMS, PRESETS, cloneDeriskTiers } from '../lib/presets'
 import type { SimulationParams } from '../types'
 import { mulberry32 } from './rng'
 import {
+  deriskRiskMultiplier,
   initialRiskUsd,
   runSimulation,
+  sanitizeDeriskTiers,
+  sanitizeParams,
   simulateSinglePath,
   theoreticalExpectancyR,
   theoreticalExpectancyUsd,
@@ -248,5 +251,125 @@ describe('aggregate simulation output', () => {
     expect(result.sensitivity[5].breachProbability).toBeGreaterThanOrEqual(
       result.sensitivity[0].breachProbability - 0.05,
     )
+  })
+})
+
+describe('drawdown de-risking', () => {
+  it('matches previous results for the same seed when de-risking is off', () => {
+    const result = runSimulation(params({ deriskEnabled: false, seed: 7, runCount: 400, tradeCount: 80 }))
+    expect(result.comparison).toBeNull()
+    expect(result.medianMaxDrawdown).toBe(0.05851985059900015)
+    expect(result.p95MaxDrawdown).toBe(0.10467508628127216)
+    expect(result.ruinProbability).toBe(0)
+    expect(result.medianFinalEquity).toBe(14771.161767600333)
+    expect(result.breachProbability).toBe(0)
+  })
+
+  it('reduces P95 max drawdown for an aggressive config', () => {
+    const aggressive = {
+      ...PRESETS['aggressive-scalper'].params,
+      seed: 42,
+      deriskEnabled: false,
+    }
+    const baseline = runSimulation(aggressive)
+    const derisked = runSimulation({
+      ...aggressive,
+      deriskEnabled: true,
+      deriskTiers: cloneDeriskTiers(DEFAULT_DERISK_TIERS),
+    })
+    expect(derisked.comparison).not.toBeNull()
+    expect(derisked.p95MaxDrawdown).toBeLessThan(baseline.p95MaxDrawdown)
+    expect(derisked.comparison?.withoutDerisk.p95MaxDrawdown).toBe(baseline.p95MaxDrawdown)
+    expect(derisked.comparison?.withDerisk.p95MaxDrawdown).toBe(derisked.p95MaxDrawdown)
+  })
+
+  it('orders tiers by drawdown and clamps invalid multipliers', () => {
+    const sanitized = sanitizeDeriskTiers([
+      { enabled: true, drawdownPct: 12, riskMultiplier: 0.8 },
+      { enabled: true, drawdownPct: 4, riskMultiplier: 1.7 },
+      { enabled: true, drawdownPct: 20, riskMultiplier: -2 },
+    ])
+    expect(sanitized.map((tier) => tier.drawdownPct)).toEqual([4, 12, 20])
+    expect(sanitized[0].riskMultiplier).toBe(1)
+    expect(sanitized[1].riskMultiplier).toBe(0.8)
+    expect(sanitized[2].riskMultiplier).toBe(0.01)
+
+    const deeperCannotIncrease = sanitizeDeriskTiers([
+      { enabled: true, drawdownPct: 5, riskMultiplier: 0.25 },
+      { enabled: true, drawdownPct: 10, riskMultiplier: 0.5 },
+    ])
+    expect(deeperCannotIncrease[1].riskMultiplier).toBe(0.25)
+  })
+
+  it('restores full size after recovery below the first tier or a new equity high', () => {
+    const p = sanitizeParams(
+      params({
+        deriskEnabled: true,
+        deriskTiers: cloneDeriskTiers(DEFAULT_DERISK_TIERS),
+      }),
+    )
+    expect(deriskRiskMultiplier(p, 960, 1_000)).toBe(1)
+    expect(deriskRiskMultiplier(p, 950, 1_000)).toBe(0.5)
+    expect(deriskRiskMultiplier(p, 900, 1_000)).toBe(0.25)
+    expect(deriskRiskMultiplier(p, 1_000, 1_000)).toBe(1)
+    expect(deriskRiskMultiplier({ ...p, deriskEnabled: false }, 900, 1_000)).toBe(1)
+  })
+
+  it('scales fixed-USD risk after a drawdown and keeps percent fees consistent', () => {
+    const path = simulateSinglePath(
+      params({
+        winRate: 0,
+        riskMode: 'fixed',
+        riskFixedUsd: 100,
+        startingBalance: 1_000,
+        tradeCount: 3,
+        feesEnabled: false,
+        deriskEnabled: true,
+        deriskTiers: cloneDeriskTiers(DEFAULT_DERISK_TIERS),
+      }),
+    )
+    // Trade 1 is full size. After a 10% drawdown, later trades use the 0.25× tier.
+    expect(path.equityPath[1]).toBeCloseTo(900, 8)
+    expect(path.equityPath[2]).toBeCloseTo(875, 8)
+    expect(path.equityPath[3]).toBeCloseTo(850, 8)
+
+    const withPercentFee = simulateSinglePath(
+      params({
+        winRate: 0,
+        riskMode: 'fixed',
+        riskFixedUsd: 100,
+        startingBalance: 1_000,
+        tradeCount: 2,
+        feesEnabled: true,
+        feeUnit: 'percent',
+        feeValue: 1,
+        deriskEnabled: true,
+        deriskTiers: cloneDeriskTiers(DEFAULT_DERISK_TIERS),
+      }),
+    )
+    // 1% of 1,000 = $10 fee on trade 1, then 1% of 890 on the reduced-size trade.
+    expect(withPercentFee.equityPath[1]).toBeCloseTo(890, 8)
+    expect(withPercentFee.equityPath[2]).toBeCloseTo(890 - 25 - 8.9, 8)
+  })
+
+  it('still reports challenge outcomes when prop mode and de-risking are both on', () => {
+    const result = runSimulation(
+      params({
+        ...PRESETS['prop-firm-challenge'].params,
+        deriskEnabled: true,
+        deriskTiers: cloneDeriskTiers(DEFAULT_DERISK_TIERS),
+        runCount: 300,
+        tradeCount: 60,
+        seed: 11,
+      }),
+    )
+    expect(result.passProbability).not.toBeNull()
+    expect(result.failProbability).not.toBeNull()
+    expect(result.incompleteProbability).not.toBeNull()
+    const total =
+      (result.passProbability ?? 0) + (result.failProbability ?? 0) + (result.incompleteProbability ?? 0)
+    expect(total).toBeCloseTo(1, 10)
+    expect(result.comparison?.withDerisk.passProbability).toBe(result.passProbability)
+    expect(result.comparison?.withoutDerisk.passProbability).not.toBeNull()
   })
 })

@@ -1,5 +1,6 @@
 import { downloadShareCard } from '../lib/shareCard'
 import type { SimulationResult } from '../types'
+import { DeriskComparison } from './DeriskComparison'
 import { EquityFanChart } from './EquityFanChart'
 import { HistogramChart } from './HistogramChart'
 import { KpiCards } from './KpiCards'
@@ -50,6 +51,9 @@ export function ResultsPanel({ result, running, error }: ResultsPanelProps) {
       </div>
 
       <KpiCards result={result} />
+      {result.comparison ? (
+        <DeriskComparison comparison={result.comparison} propFirmEnabled={result.params.propFirmEnabled} />
+      ) : null}
       <EquityFanChart result={result} />
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
         <HistogramChart
